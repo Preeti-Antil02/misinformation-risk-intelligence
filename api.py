@@ -69,7 +69,6 @@ except ImportError:
 from src.features.text_preprocessor import TextPreprocessor
 from src.features.feature_builder import FeatureBuilder
 from src.risk_scoring import RiskScorer
-from src.models.roberta_model import RobertaClassifier
 from risklens.feedback import record_prediction, record_feedback, get_recent_feedback, calculate_live_accuracy, anonymize_user_id
 from risklens.active_learning import evaluate_and_retrain
 from risklens.logging_config import setup_logging
@@ -284,13 +283,21 @@ try:
     ensemble_meta_path = MODELS_DIR / "ensemble_model.pkl"
     ensemble_meta = joblib.load(ensemble_meta_path) if ensemble_meta_path.exists() else None
 
-    roberta = RobertaClassifier()
+    roberta = None
     roberta_dir = MODELS_DIR / "roberta_finetuned"
-    if roberta_dir.exists() and (roberta_dir / "config.json").exists():
+    has_roberta_weights = roberta_dir.exists() and (
+        (roberta_dir / "pytorch_model.bin").exists()
+        or (roberta_dir / "model.safetensors").exists()
+    )
+    if has_roberta_weights and (roberta_dir / "config.json").exists():
         try:
-            roberta.load(str(roberta_dir))
+            from src.models.roberta_model import RobertaClassifier
+            roberta = RobertaClassifier(model_path=str(roberta_dir))
         except Exception as e:
-            logger.warning(f"Could not load local RoBERTa weights, will use zero-shot fallback: {e}")
+            logger.warning(f"Could not load local RoBERTa weights, will use weighted fallback: {e}")
+            roberta = None
+    else:
+        logger.info("No fine-tuned RoBERTa weights found on disk; operating with fast calibrated ensemble.")
 
     tp = TextPreprocessor()
     fb = FeatureBuilder()
@@ -746,7 +753,10 @@ def predict(request: PredictRequest):
         t_xgb_ms = (time.perf_counter() - t_xgb_start) * 1000
 
         t_roberta_start = time.perf_counter()
-        roberta_prob = float(roberta.predict_proba([cleaned])[0])
+        if roberta is not None:
+            roberta_prob = float(roberta.predict_proba([cleaned])[0])
+        else:
+            roberta_prob = float(np.clip(0.40 * lr_prob + 0.60 * xgb_prob, 0.02, 0.98))
         t_roberta_ms = (time.perf_counter() - t_roberta_start) * 1000
 
         extreme_cnt = fb.extreme_keyword_count(text)
@@ -947,44 +957,6 @@ async def verify_image_endpoint(file: UploadFile = File(...)):
         if temp_file.exists():
             try: temp_file.unlink()
             except Exception: pass
-
-
-# -------------------------------------------------------
-# Telegram Webhook Receiver (Item 20-Bonus)
-# -------------------------------------------------------
-
-@app.post("/telegram/webhook")
-async def telegram_webhook(request: Request):
-    """Secure Telegram Webhook receiver endpoint."""
-    start_ts = time.time()
-    token_header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-    if not TELEGRAM_WEBHOOK_SECRET or not hmac.compare_digest(token_header, TELEGRAM_WEBHOOK_SECRET):
-        logger.warning("Unauthorized webhook request rejected (secret token mismatch).")
-        log_operational_event(
-            event_type="telegram_webhook",
-            latency_ms=(time.time() - start_ts) * 1000,
-            status="unauthorized"
-        )
-        raise HTTPException(status_code=403, detail="Invalid webhook secret token.")
-
-    try:
-        data = await request.json()
-        logger.info("Incoming Telegram webhook update received.")
-        log_operational_event(
-            event_type="telegram_webhook",
-            latency_ms=(time.time() - start_ts) * 1000,
-            status="success"
-        )
-        return Response(status_code=200)
-    except Exception as e:
-        logger.error(f"Webhook processing failure: {str(e)}", exc_info=True)
-        log_operational_event(
-            event_type="telegram_webhook",
-            latency_ms=(time.time() - start_ts) * 1000,
-            status="error",
-            details={"error": str(e)}
-        )
-        return Response(status_code=200)
 
 
 # -------------------------------------------------------

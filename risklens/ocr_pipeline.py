@@ -18,7 +18,6 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, Union, List
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -29,23 +28,19 @@ logger = logging.getLogger(__name__)
 MAX_IMAGE_SIZE_BYTES = 200 * 1024 * 1024 # 200MB
 MAX_DIMENSION = 10000 # Max width or height
 
-# Try importing EasyOCR
 try:
-    import easyocr
-    HAS_EASYOCR = True
+    import importlib.util
+    HAS_EASYOCR = importlib.util.find_spec("easyocr") is not None
 except Exception:
     HAS_EASYOCR = False
 
-# Try importing pytesseract
 try:
     import pytesseract
     HAS_PYTESSERACT = True
 except Exception:
     HAS_PYTESSERACT = False
 
-from risklens.multilingual import detect_language, predict_multilingual
-from risklens.claim_checker import full_claim_pipeline
-from risklens.explainer import explain_prediction
+from risklens.multilingual import detect_language
 from risklens.utils import truncate_text
 
 # Singleton EasyOCR Reader Instance
@@ -58,6 +53,7 @@ def get_easyocr_reader():
     if _easyocr_reader is None and HAS_EASYOCR and not _easyocr_attempted:
         _easyocr_attempted = True
         try:
+            import easyocr
             logger.info("Initializing EasyOCR Engine (en, hi)...")
             _easyocr_reader = easyocr.Reader(['en', 'hi'], gpu=False, verbose=False)
         except Exception as e:
@@ -103,6 +99,7 @@ def preprocess_image(image_path: Union[str, Path]) -> Optional[Image.Image]:
     Preprocesses screenshot to maximize OCR fidelity with safety boundaries.
     """
     try:
+        import cv2
         img_str = str(image_path)
         img_array = np.fromfile(img_str, dtype=np.uint8)
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)

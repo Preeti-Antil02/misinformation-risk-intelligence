@@ -1,8 +1,15 @@
-from pydoc import text
 import re
-import spacy
 
-nlp = spacy.load("en_core_web_sm")
+_nlp = None
+
+
+def _get_nlp():
+    """Lazily loads spaCy model only when advanced_clean() is invoked."""
+    global _nlp
+    if _nlp is None:
+        import spacy
+        _nlp = spacy.load("en_core_web_sm")
+    return _nlp
 
 
 class TextPreprocessor:
@@ -20,7 +27,7 @@ class TextPreprocessor:
     def advanced_clean(self, text):
         text = self.basic_clean(text)
 
-        doc = nlp(text)
+        doc = _get_nlp()(text)
 
         tokens = []
         for token in doc:

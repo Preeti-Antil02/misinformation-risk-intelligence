@@ -16,6 +16,7 @@ Production Web Article Scraper & Deep URL Intelligence Engine
 import os
 import re
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 from datetime import datetime
@@ -24,15 +25,15 @@ import requests
 from bs4 import BeautifulSoup
 
 try:
-    from duckduckgo_search import DDGS
-    HAS_DDGS = True
-except ImportError:
+    import importlib.util
+    HAS_DDGS = (
+        importlib.util.find_spec("ddgs") is not None
+        or importlib.util.find_spec("duckduckgo_search") is not None
+    )
+except Exception:
     HAS_DDGS = False
 
 from risklens.source_credibility import get_source_credibility, compute_integrated_risk
-from risklens.explainer import explain_prediction
-from risklens.claim_checker import extract_claim, check_claim
-from risklens.agent import verify
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -42,7 +43,7 @@ class DeepURLReader:
     Multi-tier resilient live web scraper that bypasses bot-protections and extracts clean article content.
     """
 
-    def __init__(self, timeout: int = 10):
+    def __init__(self, timeout: float = 3.5):
         self.timeout = timeout
         # Tier 1 Headers: Modern Real Chrome Browser
         self.browser_headers = {
@@ -174,32 +175,44 @@ class DeepURLReader:
         path_query = parsed_url.path.strip("/").replace("/", " ").replace("-", " ")
         search_query = f"site:{domain} {path_query}" if path_query else f"site:{domain}"
 
+        def _ddg_query():
+            try:
+                from ddgs import DDGS
+            except Exception:
+                from duckduckgo_search import DDGS
+            try:
+                ddgs_ctx = DDGS(timeout=3)
+            except TypeError:
+                ddgs_ctx = DDGS()
+            with ddgs_ctx as ddgs:
+                return list(ddgs.text(search_query, max_results=3))
+
         try:
-            with DDGS() as ddgs:
-                results = list(ddgs.text(search_query, max_results=3))
-                if results:
-                    best = results[0]
-                    title = best.get("title", f"Report from {domain}")
-                    snippet = best.get("body", "")
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                results = executor.submit(_ddg_query).result(timeout=3.5)
+            if results:
+                best = results[0]
+                title = best.get("title", f"Report from {domain}")
+                snippet = best.get("body", "")
 
-                    # Combine top 2 snippets for richer content
-                    if len(results) > 1:
-                        snippet += " " + results[1].get("body", "")
+                # Combine top 2 snippets for richer content
+                if len(results) > 1:
+                    snippet += " " + results[1].get("body", "")
 
-                    full_text = f"{title}. {snippet}".strip()
-                    return {
-                        "success": True,
-                        "url": target_url,
-                        "domain": domain,
-                        "title": title,
-                        "full_text": full_text,
-                        "word_count": len(full_text.split()),
-                        "meta_description": snippet[:200],
-                        "author": f"{domain} Editorial",
-                        "publish_date": datetime.now().strftime("%Y-%m-%d"),
-                        "error": None,
-                        "via_search_index": True
-                    }
+                full_text = f"{title}. {snippet}".strip()
+                return {
+                    "success": True,
+                    "url": target_url,
+                    "domain": domain,
+                    "title": title,
+                    "full_text": full_text,
+                    "word_count": len(full_text.split()),
+                    "meta_description": snippet[:200],
+                    "author": f"{domain} Editorial",
+                    "publish_date": datetime.now().strftime("%Y-%m-%d"),
+                    "error": None,
+                    "via_search_index": True
+                }
         except Exception:
             pass
 
@@ -214,27 +227,29 @@ class DeepURLReader:
             target_url = "https://" + target_url
 
         domain = get_source_credibility(target_url)["domain"]
-        session = requests.Session()
 
-        # --- TIER 1: Standard Desktop Browser ---
-        try:
-            resp = session.get(target_url, headers=self.browser_headers, timeout=self.timeout, allow_redirects=True)
-            if resp.status_code == 200 and len(resp.text) > 500:
-                parsed = self._parse_html_content(resp.text, target_url, domain)
-                if parsed["word_count"] > 15:
-                    return parsed
-        except Exception:
-            pass
+        def _fetch_with_headers(headers: Dict[str, str]) -> Optional[Dict[str, Any]]:
+            try:
+                resp = requests.get(target_url, headers=headers, timeout=(2.0, self.timeout), allow_redirects=True)
+                if resp.status_code == 200 and len(resp.text) > 500:
+                    parsed = self._parse_html_content(resp.text, target_url, domain)
+                    if parsed["word_count"] > 15:
+                        return parsed
+            except Exception:
+                pass
+            return None
 
-        # --- TIER 2: Googlebot Crawler Spoofing ---
-        try:
-            resp = session.get(target_url, headers=self.crawler_headers, timeout=self.timeout, allow_redirects=True)
-            if resp.status_code == 200 and len(resp.text) > 500:
-                parsed = self._parse_html_content(resp.text, target_url, domain)
-                if parsed["word_count"] > 15:
-                    return parsed
-        except Exception:
-            pass
+        # --- TIER 1 & TIER 2 CONCURRENTLY ---
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            f_browser = executor.submit(_fetch_with_headers, self.browser_headers)
+            f_crawler = executor.submit(_fetch_with_headers, self.crawler_headers)
+            for fut in (f_browser, f_crawler):
+                try:
+                    res = fut.result(timeout=self.timeout + 1.0)
+                    if res is not None:
+                        return res
+                except Exception:
+                    pass
 
         # --- TIER 3: Search Engine Index Fallback ---
         search_res = self._fallback_search_index(target_url, domain)
@@ -261,6 +276,10 @@ class DeepURLReader:
         """
         parsed = self.fetch_and_parse(url)
         analysis_text = f"{parsed['title']}. {parsed['full_text'][:2500]}"
+
+        from risklens.explainer import explain_prediction
+        from risklens.claim_checker import extract_claim, check_claim
+        from risklens.agent import verify
 
         # Domain Credibility
         cred_info = get_source_credibility(parsed["url"])

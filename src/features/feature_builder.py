@@ -1,7 +1,17 @@
 import re
 import numpy as np
 import pandas as pd
-from textblob import TextBlob
+
+_TextBlob = None
+
+
+def _get_textblob():
+    """Lazily imports TextBlob/NLTK only on first sentiment feature extraction."""
+    global _TextBlob
+    if _TextBlob is None:
+        from textblob import TextBlob
+        _TextBlob = TextBlob
+    return _TextBlob
 
 
 class FeatureBuilder:
@@ -60,14 +70,14 @@ class FeatureBuilder:
     def sentiment_polarity(self, text: str) -> float:
         """Computes sentiment polarity in [-1.0, 1.0] using TextBlob."""
         try:
-            return float(TextBlob(str(text)).sentiment.polarity)
+            return float(_get_textblob()(str(text)).sentiment.polarity)
         except Exception:
             return 0.0
 
     def subjectivity(self, text: str) -> float:
         """Computes subjectivity score in [0.0, 1.0] using TextBlob."""
         try:
-            return float(TextBlob(str(text)).sentiment.subjectivity)
+            return float(_get_textblob()(str(text)).sentiment.subjectivity)
         except Exception:
             return 0.0
 
@@ -100,7 +110,7 @@ class FeatureBuilder:
         
         # 4. Sentiment & subjectivity (single TextBlob pass)
         try:
-            blob_sentiment = TextBlob(s_text).sentiment
+            blob_sentiment = _get_textblob()(s_text).sentiment
             pol = float(blob_sentiment.polarity)
             subj = float(blob_sentiment.subjectivity)
         except Exception:

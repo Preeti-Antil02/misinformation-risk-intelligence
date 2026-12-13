@@ -37,13 +37,17 @@ def load_all_models():
         cal_path = RESULTS_DIR / "calibrated_ensemble.pkl"
     calibrated_ensemble = joblib.load(cal_path) if cal_path.exists() else None
 
-    roberta = RobertaClassifier()
+    roberta = None
     roberta_dir = MODELS_DIR / "roberta_finetuned"
-    if roberta_dir.exists() and (roberta_dir / "config.json").exists():
+    has_weights = roberta_dir.exists() and (
+        (roberta_dir / "pytorch_model.bin").exists()
+        or (roberta_dir / "model.safetensors").exists()
+    )
+    if has_weights and (roberta_dir / "config.json").exists():
         try:
-            roberta.load(str(roberta_dir))
+            roberta = RobertaClassifier(model_path=str(roberta_dir))
         except Exception:
-            pass
+            roberta = None
 
     explainer = shap.TreeExplainer(xgb)
     tp = TextPreprocessor()
@@ -75,9 +79,7 @@ def run_fast_inference(
     xgb_prob = float(xgb.predict_proba(X_combined)[0, 1])
 
     # RoBERTa Neural Model Prediction
-    roberta_dir = MODELS_DIR / "roberta_finetuned"
-    has_finetuned_roberta = roberta_dir.exists() and ((roberta_dir / "pytorch_model.bin").exists() or (roberta_dir / "model.safetensors").exists())
-    if has_finetuned_roberta:
+    if roberta is not None:
         try:
             roberta_prob = float(roberta.predict_proba([cleaned])[0])
         except Exception:

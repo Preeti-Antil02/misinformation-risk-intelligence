@@ -55,16 +55,29 @@ class RobertaClassifier:
         load(path)
     """
 
-    def __init__(self):
+    def __init__(self, model_path: str = None, lazy: bool = False):
         self.device    = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.tokenizer = RobertaTokenizer.from_pretrained("roberta-base")
-        self.model     = RobertaForSequenceClassification.from_pretrained(
-            "roberta-base", num_labels=2
-        )
-        self.model.to(self.device)
+        self.tokenizer = None
+        self.model     = None
+        if not lazy:
+            source = model_path or "roberta-base"
+            self.tokenizer = RobertaTokenizer.from_pretrained(source)
+            self.model     = RobertaForSequenceClassification.from_pretrained(
+                source, num_labels=2
+            )
+            self.model.to(self.device)
+
+    def _ensure_loaded(self):
+        if self.model is None or self.tokenizer is None:
+            self.tokenizer = RobertaTokenizer.from_pretrained("roberta-base")
+            self.model = RobertaForSequenceClassification.from_pretrained(
+                "roberta-base", num_labels=2
+            )
+            self.model.to(self.device)
 
     # --------------------------------------------------
     def fit(self, texts, labels, epochs=2, batch_size=16):
+        self._ensure_loaded()
         dataset  = TextDataset(texts, labels, self.tokenizer)
         loader   = DataLoader(dataset, batch_size=batch_size, shuffle=True)
         optimizer = AdamW(self.model.parameters(), lr=2e-5)
@@ -94,6 +107,7 @@ class RobertaClassifier:
 
     # --------------------------------------------------
     def predict_proba(self, texts, batch_size=64):
+        self._ensure_loaded()
         self.model.eval()
 
         # Fast-path for real-time inference (single text or small batches)

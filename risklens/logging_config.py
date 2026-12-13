@@ -10,8 +10,16 @@ import logging.handlers
 import os
 from pathlib import Path
 
-def setup_logging(level=logging.INFO):
-    """Initializes the global logging system with console, rotating file, and error monitoring."""
+_logging_configured = False
+
+
+def setup_logging(level=logging.INFO, force: bool = False):
+    """Initializes the global logging system once per process with console and rotating file handlers."""
+    global _logging_configured
+    root_logger = logging.getLogger()
+    if _logging_configured and not force and root_logger.hasHandlers():
+        return
+
     log_dir = Path("logs")
     log_dir.mkdir(exist_ok=True)
 
@@ -34,7 +42,6 @@ def setup_logging(level=logging.INFO):
     file_handler.setFormatter(formatter)
 
     # Root Logger Config
-    root_logger = logging.getLogger()
     root_logger.setLevel(level)
 
     # Clear existing handlers if any (to avoid duplicates on reload)
@@ -51,6 +58,8 @@ def setup_logging(level=logging.INFO):
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("apscheduler").setLevel(logging.INFO)
 
+    _logging_configured = True
     logging.info("Logging system initialized. Outputting to logs/risklens.log")
+
 
 setup_logging()

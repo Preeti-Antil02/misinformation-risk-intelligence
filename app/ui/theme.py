@@ -1,19 +1,9 @@
 import streamlit as st
 
-def inject_theme():
-    """
-    Injects the state-of-the-art RiskLens Enterprise Intelligence theme:
-    - Unified single-line top row: Brand (left), Pill Nav (center), Theme toggle (right)
-    - Responsive collapse on narrow/mobile viewports
-    - Headline rendered in bold Space Grotesk matching the RiskLens brand wordmark
-    - Clean single-button resting state for 'Browse files' drag-and-drop uploader
-    - Full color token system with Dark & Light mode contrast compliance
-    - 100% SVG outline icons (zero emoji)
-    """
-    if "theme" not in st.session_state:
-        st.session_state.theme = "dark"
 
-    theme = st.session_state.theme
+@st.cache_data(show_spinner=False)
+def _build_theme_css(theme: str) -> str:
+    """Builds and caches theme CSS once per color mode."""
 
     if theme == "light":
         tokens = {
@@ -77,8 +67,10 @@ def inject_theme():
         }
 
     css = f"""
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
     :root {{
         --bg: {tokens['bg']};
@@ -172,16 +164,9 @@ def inject_theme():
         inset: 0;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='600' viewBox='0 0 800 600'%3E%3Cg fill='none' stroke='{tokens['node_line'].replace('#', '%23').replace('(', '%28').replace(')', '%29').replace(',', '%2C').replace(' ', '')}' stroke-width='1'%3E%3Cpath d='M100 80 L220 180 L380 120 L540 220 L700 140 M220 180 L280 340 L460 300 L540 220 M100 80 L160 280 L280 340 M460 300 L620 420 L700 140 M380 120 L460 300'/%3E%3C/g%3E%3Cg fill='{tokens['node_stroke'].replace('#', '%23').replace('(', '%28').replace(')', '%29').replace(',', '%2C').replace(' ', '')}'%3E%3Ccircle cx='100' cy='80' r='3.5'/%3E%3Ccircle cx='220' cy='180' r='4'/%3E%3Ccircle cx='380' cy='120' r='3'/%3E%3Ccircle cx='540' cy='220' r='4.5'/%3E%3Ccircle cx='700' cy='140' r='3.5'/%3E%3Ccircle cx='160' cy='280' r='3'/%3E%3Ccircle cx='280' cy='340' r='4'/%3E%3Ccircle cx='460' cy='300' r='4'/%3E%3Ccircle cx='620' cy='420' r='3.5'/%3E%3C/g%3E%3C/svg%3E");
         background-size: 800px 600px;
-        opacity: 0.65;
+        opacity: 0.45;
         pointer-events: none;
         z-index: 0;
-        animation: meshDrift 50s linear infinite alternate;
-    }}
-
-    @keyframes meshDrift {{
-        0% {{ transform: translate(0, 0) scale(1); }}
-        50% {{ transform: translate(-20px, 15px) scale(1.02); }}
-        100% {{ transform: translate(25px, -15px) scale(0.98); }}
     }}
 
     /* ========================================================================
@@ -241,35 +226,50 @@ def inject_theme():
         flex-shrink: 0;
     }}
 
-    /* Seamless Single-Line Pill Navigation Integration */
-    .stTabs [data-baseweb="tab-list"] {{
+    /* Seamless Single-Line Pill Navigation Integration (Lazy Radio + Legacy Tabs) */
+    .stTabs [data-baseweb="tab-list"],
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] {{
         background: var(--surface) !important;
         border: 1px solid var(--border) !important;
         border-radius: 26px !important;
         padding: 4px !important;
         gap: 4px !important;
         width: fit-content !important;
-        backdrop-filter: blur(16px);
         box-shadow: var(--shadow-sm);
+        flex-wrap: nowrap !important;
     }}
-    .stTabs [data-baseweb="tab"] {{
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] label[data-baseweb="radio"] > div:first-child {{
+        display: none !important;
+    }}
+    .stTabs [data-baseweb="tab"],
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] label[data-baseweb="radio"] {{
         border-radius: 22px !important;
         padding: 7px 16px !important;
+        margin: 0 !important;
         color: var(--text-muted) !important;
         font-weight: 600 !important;
         font-size: 12.5px !important;
         border: none !important;
         background: transparent !important;
-        transition: all 0.2s ease !important;
+        transition: background-color 0.15s ease, color 0.15s ease !important;
         display: flex !important;
         align-items: center !important;
         gap: 6px !important;
+        cursor: pointer !important;
     }}
-    .stTabs [data-baseweb="tab"]:hover {{
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] label[data-baseweb="radio"] p {{
+        font-size: 12.5px !important;
+        font-weight: inherit !important;
+        color: inherit !important;
+        margin: 0 !important;
+    }}
+    .stTabs [data-baseweb="tab"]:hover,
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] label[data-baseweb="radio"]:hover {{
         color: var(--text) !important;
         background: var(--surface-alt) !important;
     }}
-    .stTabs [aria-selected="true"] {{
+    .stTabs [aria-selected="true"],
+    div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] label[data-baseweb="radio"]:has(input:checked) {{
         background: linear-gradient(90deg, var(--primary), var(--purple)) !important;
         color: #FFFFFF !important;
         font-weight: 700 !important;
@@ -284,10 +284,12 @@ def inject_theme():
 
     /* Desktop Single-Row Merge */
     @media (min-width: 960px) {{
-        .stTabs {{
+        .stTabs,
+        div[data-testid="stRadio"]:has(div[role="radiogroup"][aria-label="Navigation"]) {{
             margin-top: -46px !important;
         }}
-        .stTabs [data-baseweb="tab-list"] {{
+        .stTabs [data-baseweb="tab-list"],
+        div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] {{
             margin: 0 auto 28px !important;
             position: relative;
             z-index: 20;
@@ -300,10 +302,12 @@ def inject_theme():
             flex-wrap: wrap;
             gap: 8px;
         }}
-        .stTabs {{
+        .stTabs,
+        div[data-testid="stRadio"]:has(div[role="radiogroup"][aria-label="Navigation"]) {{
             margin-top: 10px !important;
         }}
-        .stTabs [data-baseweb="tab-list"] {{
+        .stTabs [data-baseweb="tab-list"],
+        div[data-testid="stRadio"] div[role="radiogroup"][aria-label="Navigation"] {{
             margin: 8px auto 22px !important;
             width: 100% !important;
             justify-content: center !important;
@@ -392,7 +396,7 @@ def inject_theme():
         border: 1px solid var(--border) !important;
         border-radius: 16px !important;
         padding: 2px !important;
-        transition: all 0.2s ease !important;
+        transition: border-color 0.12s ease !important;
     }}
     div[data-testid="stTextArea"] > div:focus-within {{
         border-color: var(--border-focus) !important;
@@ -1071,7 +1075,6 @@ def inject_theme():
     section[data-testid="stSidebar"] {{
         background: var(--surface) !important;
         border-right: 1px solid var(--border) !important;
-        backdrop-filter: blur(20px);
     }}
 
     /* Mono Numbers */
@@ -1086,13 +1089,6 @@ def inject_theme():
         height: 7px;
         border-radius: 50%;
         background: var(--primary-2);
-        box-shadow: 0 0 0 0 rgba(108, 99, 240, 0.7);
-        animation: pulseAnimation 2s infinite;
-    }}
-    @keyframes pulseAnimation {{
-        0% {{ box-shadow: 0 0 0 0 rgba(108, 99, 240, 0.7); }}
-        70% {{ box-shadow: 0 0 0 7px rgba(108, 99, 240, 0); }}
-        100% {{ box-shadow: 0 0 0 0 rgba(108, 99, 240, 0); }}
     }}
 
     /* Card System Generic */
@@ -1102,8 +1098,6 @@ def inject_theme():
         border-radius: 16px !important;
         padding: 20px;
         box-shadow: var(--shadow-sm);
-        backdrop-filter: blur(16px);
-        transition: all 0.2s ease;
         color: var(--text);
     }}
 
@@ -1127,8 +1121,6 @@ def inject_theme():
         border-radius: 16px !important;
         padding: 16px 20px !important;
         box-shadow: 0 4px 20px rgba(0, 136, 204, 0.12) !important;
-        backdrop-filter: blur(16px);
-        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -1476,4 +1468,14 @@ def inject_theme():
     }}
     </style>
     """
-    st.markdown(css, unsafe_allow_html=True)
+    return css
+
+
+def inject_theme():
+    """
+    Injects the cached RiskLens Enterprise Intelligence theme.
+    """
+    if "theme" not in st.session_state:
+        st.session_state.theme = "dark"
+
+    st.markdown(_build_theme_css(st.session_state.theme), unsafe_allow_html=True)

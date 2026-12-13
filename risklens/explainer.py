@@ -10,25 +10,16 @@ Phase 2A Step 1: SHAP + Attention Highlight Pipeline
 
 import os
 import re
-import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 import joblib
 import numpy as np
-import pandas as pd
-import torch
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 from scipy.sparse import hstack, csr_matrix
-import shap
 
 from src.features.text_preprocessor import TextPreprocessor
 from src.features.feature_builder import FeatureBuilder
 from src.risk_scoring import RiskScorer
-from src.models.roberta_model import RobertaClassifier
-from src.models.slm_model import QwenClassifier
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = BASE_DIR / "models"
@@ -63,20 +54,32 @@ class RiskExplainer:
         lr_path = MODELS_DIR / "baseline_logistic.pkl"
         self.lr_model = joblib.load(lr_path) if lr_path.exists() else None
 
-        # Initialize RoBERTa & Qwen
-        self.roberta = RobertaClassifier()
+        # Initialize RoBERTa only when fine-tuned weights actually exist on disk
+        self.roberta = None
+        self.has_finetuned_roberta = False
         roberta_dir = MODELS_DIR / "roberta_finetuned"
-        if roberta_dir.exists() and (roberta_dir / "config.json").exists():
+        has_weights = roberta_dir.exists() and (
+            (roberta_dir / "pytorch_model.bin").exists()
+            or (roberta_dir / "model.safetensors").exists()
+        )
+        if has_weights and (roberta_dir / "config.json").exists():
             try:
-                self.roberta.load(str(roberta_dir))
+                from src.models.roberta_model import RobertaClassifier
+                self.roberta = RobertaClassifier(model_path=str(roberta_dir))
+                self.has_finetuned_roberta = True
             except Exception:
-                pass
+                self.roberta = None
+                self.has_finetuned_roberta = False
 
-        self.qwen = QwenClassifier()
-
-        # Initialize TreeExplainer
+        # Lazily initialized TreeExplainer (avoids importing shap until needed)
         self.feature_names = list(self.tfidf.get_feature_names_out()) + self.fb.feature_names
-        self.shap_explainer = shap.TreeExplainer(self.xgb_model)
+        self.shap_explainer = None
+
+    def _get_shap_explainer(self):
+        if self.shap_explainer is None:
+            import shap
+            self.shap_explainer = shap.TreeExplainer(self.xgb_model)
+        return self.shap_explainer
 
     def _prepare_features(self, text: str) -> Tuple[Any, Any, str]:
         """Prepares TF-IDF, numeric manipulation, and combined sparse feature vector."""
@@ -84,9 +87,9 @@ class RiskExplainer:
         cleaned = self.tp.truncate(cleaned)
 
         X_tfidf = self.tfidf.transform([cleaned])
-        temp_df = pd.DataFrame({"text": [text]})
-        X_num = self.fb.build_features(temp_df)
-        X_num_s = self.scaler.transform(X_num.values)
+        feats = self.fb.extract_single_text_features(text)
+        X_num_arr = np.array([[feats[name] for name in self.fb.feature_names]], dtype=np.float64)
+        X_num_s = self.scaler.transform(X_num_arr)
         X_combined = hstack([X_tfidf, csr_matrix(X_num_s)])
 
         return X_tfidf, X_combined, cleaned
@@ -108,7 +111,7 @@ class RiskExplainer:
             Contains 'top_features' list with feature names and values, and overall 'direction'.
         """
         _, X_combined, _ = self._prepare_features(text)
-        shap_vals = self.shap_explainer.shap_values(X_combined)
+        shap_vals = self._get_shap_explainer().shap_values(X_combined)
 
         if isinstance(shap_vals, list):
             sv = shap_vals[1][0] if len(shap_vals) > 1 else shap_vals[0][0]
@@ -151,6 +154,10 @@ class RiskExplainer:
         """
         Generates and saves a SHAP waterfall/bar attribution plot for a single text input.
         """
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
         if save_path is None:
             save_path = RESULTS_DIR / "shap_waterfall_sample.png"
 
@@ -210,60 +217,57 @@ class RiskExplainer:
             Contains 'highlighted_tokens' and 'risk_phrase'.
         """
         clf = model or self.roberta
-        device = getattr(clf, "device", torch.device("cuda" if torch.cuda.is_available() else "cpu"))
-        tokenizer = clf.tokenizer
-        nn_model = clf.model
-
-        cleaned = self.tp.basic_clean(text)
         words = text.split()
 
-        try:
-            inputs = tokenizer(
-                text[:512],
-                return_tensors="pt",
-                truncation=True,
-                max_length=128,
-                padding=True
-            ).to(device)
+        if clf is not None and getattr(clf, "model", None) is not None:
+            try:
+                import torch
+                device = getattr(clf, "device", torch.device("cuda" if torch.cuda.is_available() else "cpu"))
+                tokenizer = clf.tokenizer
+                nn_model = clf.model
 
-            nn_model.eval()
-            with torch.no_grad():
-                outputs = nn_model(**inputs, output_attentions=True)
+                inputs = tokenizer(
+                    text[:512],
+                    return_tensors="pt",
+                    truncation=True,
+                    max_length=128,
+                    padding=True
+                ).to(device)
 
-            # Last layer attention: shape (batch_size, num_heads, seq_len, seq_len)
-            last_attentions = outputs.attentions[-1]  # (1, num_heads, seq_len, seq_len)
-            mean_head_att = last_attentions.mean(dim=1).squeeze(0)  # (seq_len, seq_len)
-            cls_attention = mean_head_att[0].cpu().numpy()  # Attention from [CLS] to all tokens
+                nn_model.eval()
+                with torch.no_grad():
+                    outputs = nn_model(**inputs, output_attentions=True)
 
-            tokens = tokenizer.convert_ids_to_tokens(inputs["input_ids"][0])
-            token_scores = []
+                # Last layer attention: shape (batch_size, num_heads, seq_len, seq_len)
+                last_attentions = outputs.attentions[-1]  # (1, num_heads, seq_len, seq_len)
+                mean_head_att = last_attentions.mean(dim=1).squeeze(0)  # (seq_len, seq_len)
+                cls_attention = mean_head_att[0].cpu().numpy()  # Attention from [CLS] to all tokens
 
-            for tok, score in zip(tokens, cls_attention):
-                if tok in ("<s>", "</s>", "<pad>", "[CLS]", "[SEP]"):
-                    continue
-                clean_tok = tok.replace("Ġ", "").strip()
-                if len(clean_tok) > 1 and clean_tok.isalpha():
-                    token_scores.append((clean_tok, float(score)))
+                tokens = tokenizer.convert_ids_to_tokens(inputs["input_ids"][0])
+                token_scores = []
 
-            # Deduplicate & rank
-            seen = set()
-            unique_scores = []
-            for tok, sc in token_scores:
-                if tok.lower() not in seen:
-                    seen.add(tok.lower())
-                    unique_scores.append({"token": tok, "score": round(sc, 4)})
+                for tok, score in zip(tokens, cls_attention):
+                    if tok in ("<s>", "</s>", "<pad>", "[CLS]", "[SEP]"):
+                        continue
+                    clean_tok = tok.replace("Ġ", "").strip()
+                    if len(clean_tok) > 1 and clean_tok.isalpha():
+                        token_scores.append((clean_tok, float(score)))
 
-            unique_scores.sort(key=lambda x: x["score"], reverse=True)
-            top_tokens = unique_scores[:top_k]
+                # Deduplicate & rank
+                seen = set()
+                unique_scores = []
+                for tok, sc in token_scores:
+                    if tok.lower() not in seen:
+                        seen.add(tok.lower())
+                        unique_scores.append({"token": tok, "score": round(sc, 4)})
 
-        except Exception:
-            # Fallback based on extreme words and capitalization
-            extreme_matches = [w for w in self.fb.extreme_words if w in text.lower()]
-            caps = [w for w in words if w.isupper() and len(w) > 1]
-            candidate_tokens = extreme_matches + caps
-            if not candidate_tokens:
-                candidate_tokens = [w for w in words if len(w) > 4][:top_k]
-            top_tokens = [{"token": tok, "score": round(0.85 - i * 0.1, 2)} for i, tok in enumerate(candidate_tokens[:top_k])]
+                unique_scores.sort(key=lambda x: x["score"], reverse=True)
+                top_tokens = unique_scores[:top_k]
+
+            except Exception:
+                top_tokens = self._heuristic_attention_tokens(text, words, top_k)
+        else:
+            top_tokens = self._heuristic_attention_tokens(text, words, top_k)
 
         # Identify most suspicious phrase
         risk_phrase = ""
@@ -294,6 +298,15 @@ class RiskExplainer:
             "highlighted_tokens": top_tokens,
             "risk_phrase": risk_phrase
         }
+
+    def _heuristic_attention_tokens(self, text: str, words: List[str], top_k: int) -> List[Dict[str, Any]]:
+        """Fast token-saliency fallback when transformer weights are unavailable."""
+        extreme_matches = [w for w in self.fb.extreme_words if w in text.lower()]
+        caps = [w for w in words if w.isupper() and len(w) > 1]
+        candidate_tokens = extreme_matches + caps
+        if not candidate_tokens:
+            candidate_tokens = [w for w in words if len(w) > 4][:top_k]
+        return [{"token": tok, "score": round(0.85 - i * 0.1, 2)} for i, tok in enumerate(candidate_tokens[:top_k])]
 
     def generate_why_summary(
         self,
@@ -360,9 +373,7 @@ class RiskExplainer:
         lr_prob = float(self.lr_model.predict_proba(X_tfidf)[0, 1]) if self.lr_model else 0.5
         xgb_prob = float(self.xgb_model.predict_proba(X_combined)[0, 1])
 
-        roberta_dir = MODELS_DIR / "roberta_finetuned"
-        has_finetuned_roberta = roberta_dir.exists() and ((roberta_dir / "pytorch_model.bin").exists() or (roberta_dir / "model.safetensors").exists())
-        if has_finetuned_roberta:
+        if self.has_finetuned_roberta and self.roberta is not None:
             try:
                 roberta_prob = float(self.roberta.predict_proba([cleaned])[0])
             except Exception:

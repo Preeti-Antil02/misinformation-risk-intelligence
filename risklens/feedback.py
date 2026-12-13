@@ -22,8 +22,6 @@ from pathlib import Path
 from datetime import datetime, date
 from typing import Dict, Any, List, Optional, Tuple
 
-import numpy as np
-import pandas as pd
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -54,17 +52,29 @@ def anonymize_user_id(user_id: Optional[str]) -> str:
     return hmac.new(USER_ID_SALT, clean_id, hashlib.sha256).hexdigest()[:24]
 
 
+_wal_configured = False
+_feedback_db_initialized = False
+
+
 class DatabaseManager:
     """Manages secure, thread-safe SQLite connections with retries."""
 
     @staticmethod
     def get_connection(max_retries: int = 5, retry_delay: float = 0.5):
         """Returns SQLite connection with 'database is locked' resilience."""
+        global _wal_configured
         last_err = None
         for attempt in range(max_retries):
             try:
                 conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=10)
                 conn.row_factory = sqlite3.Row
+                if not _wal_configured:
+                    try:
+                        conn.execute("PRAGMA journal_mode=WAL;")
+                        conn.execute("PRAGMA synchronous=NORMAL;")
+                        _wal_configured = True
+                    except sqlite3.OperationalError:
+                        pass
                 return conn
             except sqlite3.OperationalError as e:
                 last_err = e
@@ -76,8 +86,11 @@ class DatabaseManager:
         raise last_err
 
 
-def init_feedback_db():
+def init_feedback_db(force: bool = False):
     """Initializes the feedback database schema with safety wrappers and migration support."""
+    global _feedback_db_initialized
+    if _feedback_db_initialized and not force and DB_PATH.exists():
+        return
     try:
         with DatabaseManager.get_connection() as conn:
             cursor = conn.cursor()
@@ -96,10 +109,9 @@ def init_feedback_db():
             """)
 
             # Migration guard: Add user_id column if table was created in older version
-            try:
+            cols = {row[1] for row in cursor.execute("PRAGMA table_info(predictions)").fetchall()}
+            if "user_id" not in cols:
                 cursor.execute("ALTER TABLE predictions ADD COLUMN user_id TEXT DEFAULT 'anonymous'")
-            except sqlite3.OperationalError:
-                pass  # Column already exists
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS feedback (
@@ -127,6 +139,7 @@ def init_feedback_db():
                 )
             """)
             conn.commit()
+        _feedback_db_initialized = True
         logger.info("Feedback database schema validated/initialized.")
     except Exception as e:
         logger.critical(f"Failed to initialize feedback database: {str(e)}", exc_info=True)

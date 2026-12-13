@@ -1,22 +1,7 @@
 import os
 import streamlit as st
-import sqlite3
-import textwrap
-from pathlib import Path
-from datetime import date
 from risklens import __version__ as APP_VERSION
-from risklens.feedback import calculate_live_accuracy
-from app.ui.utils import render_html
-
-def get_db_path() -> Path:
-    db_dir = Path(os.getenv("DATABASE_DIR", "databases"))
-    db_dir.mkdir(parents=True, exist_ok=True)
-    return db_dir / "feedback.db"
-
-def get_db_connection():
-    conn = sqlite3.connect(get_db_path())
-    conn.row_factory = sqlite3.Row
-    return conn
+from app.ui.utils import render_html, get_sidebar_telemetry
 
 def render_sidebar():
     """Renders the high-end production sidebar with live telemetry."""
@@ -35,43 +20,16 @@ def render_sidebar():
         """
         render_html(html_head)
 
-        # 2. Live Data Query (All-Time Primary + Today Secondary)
-        try:
-            conn = get_db_connection()
-            cursor = conn.cursor()
-            today = date.today().isoformat()
-
-            # All-time total verifications + today's count
-            cursor.execute("SELECT COUNT(*) FROM predictions")
-            total_verifs = cursor.fetchone()[0]
-
-            cursor.execute("SELECT COUNT(*) FROM predictions WHERE timestamp LIKE ?", (f"{today}%",))
-            verifs_today = cursor.fetchone()[0]
-
-            # All-time risk alerts (High/Critical) + today's alerts
-            cursor.execute("SELECT COUNT(*) FROM predictions WHERE risk_level IN ('High', 'Critical')")
-            total_risk_alerts = cursor.fetchone()[0]
-
-            cursor.execute("SELECT COUNT(*) FROM predictions WHERE timestamp LIKE ? AND risk_level IN ('High', 'Critical')", (f"{today}%",))
-            risk_alerts_today = cursor.fetchone()[0]
-
-            # All-time language distribution and active languages
-            cursor.execute("SELECT language, COUNT(*) as count FROM predictions GROUP BY language ORDER BY count DESC")
-            all_lang_counts = cursor.fetchall()
-            all_lang_counts = [dict(r) for r in all_lang_counts]
-            total_langs_active = len(all_lang_counts)
-
-            cursor.execute("SELECT text, risk_level, timestamp FROM predictions ORDER BY timestamp DESC LIMIT 5")
-            recent_verifs = cursor.fetchall()
-            conn.close()
-        except Exception:
-            total_verifs, verifs_today = 0, 0
-            total_risk_alerts, risk_alerts_today = 0, 0
-            all_lang_counts, total_langs_active, recent_verifs = [], 0, []
-
-        live_acc_data = calculate_live_accuracy()
-        total_feedback = live_acc_data.get("total_feedback", 0)
-        live_acc = live_acc_data.get("live_accuracy", 0.0)
+        # 2. Cached Live Telemetry Query
+        telemetry = get_sidebar_telemetry()
+        total_verifs = telemetry["total_verifs"]
+        verifs_today = telemetry["verifs_today"]
+        total_risk_alerts = telemetry["total_risk_alerts"]
+        risk_alerts_today = telemetry["risk_alerts_today"]
+        all_lang_counts = telemetry["all_lang_counts"]
+        total_langs_active = telemetry["total_langs_active"]
+        total_feedback = telemetry["total_feedback"]
+        live_acc = telemetry["live_accuracy"]
 
         # Formatted card headline and subtext values
         c1_num = f"{total_verifs:,}" if total_verifs > 0 else "0"

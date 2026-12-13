@@ -9,7 +9,7 @@ import json
 from typing import Dict, Any, List, Optional
 import streamlit as st
 from risklens.feedback import record_feedback
-from app.ui.utils import render_html
+from app.ui.utils import render_html, invalidate_ui_caches
 
 
 def render_result_card(data: Dict[str, Any], prediction_id: Optional[int] = None):
@@ -195,12 +195,14 @@ def render_result_card(data: Dict[str, Any], prediction_id: Optional[int] = None
         if st.button("Valid analysis", key=f"fb_valid_{prediction_id}", use_container_width=True):
             if prediction_id:
                 record_feedback(prediction_id, "Correct", "real")
+                invalidate_ui_caches()
             st.toast("Analysis confirmed as valid. Saved to feedback repository.", icon="✅")
 
     with col_fb2:
         if st.button("Flag anomaly", key=f"fb_flag_{prediction_id}", use_container_width=True):
             if prediction_id:
                 record_feedback(prediction_id, "Wrong", "misinformation")
+                invalidate_ui_caches()
             st.toast("Report flagged as anomaly. Queued for human verification.", icon="⚠️")
 
     with col_fb3:

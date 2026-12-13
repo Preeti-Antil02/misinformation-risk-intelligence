@@ -1,46 +1,23 @@
-import streamlit as st
-import sqlite3
 import os
-import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
-import textwrap
-from pathlib import Path
-from datetime import datetime, timedelta
-from risklens.feedback import calculate_live_accuracy
-from risklens.monitoring import get_operational_metrics, check_telegram_webhook_health
-from app.ui.utils import render_html
+import streamlit as st
+from app.ui.utils import get_analytics_summary
 
-def get_db_path() -> Path:
-    db_dir = Path(os.getenv("DATABASE_DIR", "databases"))
-    db_dir.mkdir(parents=True, exist_ok=True)
-    return db_dir / "feedback.db"
-
-def get_db_connection():
-    conn = sqlite3.connect(get_db_path())
-    conn.row_factory = sqlite3.Row
-    return conn
 
 def render_tab_analytics():
     """Renders an improved, high-density system analytics dashboard with Agentic insights and Production Observability."""
+    import pandas as pd
+    import plotly.express as px
+
     st.markdown("<div class='page-head'><h1>Agentic Analytics & Observability</h1><p>Real-time performance of LangGraph agents, neural ensemble clusters, and system health.</p></div>", unsafe_allow_html=True)
 
-    try:
-        conn = get_db_connection()
-        total_verifs = conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]
-        critical_count = conn.execute("SELECT COUNT(*) FROM predictions WHERE risk_level = 'Critical'").fetchone()[0]
-        total_feedback = conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0]
-        fb_rate = (total_feedback / max(total_verifs, 1))
-
-        acc_data = calculate_live_accuracy()
-        live_acc = acc_data.get("live_accuracy", 0.0)
-        conn.close()
-    except Exception:
-        total_verifs, live_acc, critical_count, fb_rate = 0, 0, 0, 0
-        acc_data = {}
-
-    # Fetch operational metrics
-    ops_metrics = get_operational_metrics(hours=24)
+    summary = get_analytics_summary()
+    total_verifs = summary["total_verifs"]
+    critical_count = summary["critical_count"]
+    total_feedback = summary["total_feedback"]
+    fb_rate = (total_feedback / max(total_verifs, 1))
+    acc_data = summary["acc_data"]
+    live_acc = acc_data.get("live_accuracy", 0.0)
+    ops_metrics = summary["ops_metrics"]
 
     # Theme-aware plotting variables
     is_dark = st.session_state.get("theme", "dark") == "dark"
@@ -115,18 +92,7 @@ def render_tab_analytics():
     with c1:
         st.markdown('<div class="card" style="padding:24px;"><h3>Verification Volume (Last 7 Days)</h3>', unsafe_allow_html=True)
         try:
-            conn = get_db_connection()
-            days = []
-            counts = []
-            for i in range(6, -1, -1):
-                d = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
-                d_display = (datetime.now() - timedelta(days=i)).strftime("%b %d")
-                days.append(d_display)
-                row = conn.execute("SELECT COUNT(*) FROM predictions WHERE timestamp LIKE ?", (f"{d}%",)).fetchone()
-                counts.append(row[0] if row else 0)
-            conn.close()
-
-            df_vol = pd.DataFrame({"Date": days, "Verifications": counts})
+            df_vol = pd.DataFrame({"Date": summary["days"], "Verifications": summary["daily_counts"]})
             fig = px.bar(df_vol, x="Date", y="Verifications", text="Verifications")
             fig.update_traces(
                 marker_color=chart_bar_color,
@@ -151,9 +117,7 @@ def render_tab_analytics():
     with c2:
         st.markdown('<div class="card" style="padding:24px;"><h3>Risk Cluster Breakdown</h3>', unsafe_allow_html=True)
         try:
-            conn = get_db_connection()
-            rows = conn.execute("SELECT risk_level, COUNT(*) FROM predictions GROUP BY risk_level").fetchall()
-            conn.close()
+            rows = summary["risk_rows"]
 
             if rows:
                 df_risk = pd.DataFrame(rows, columns=["Risk", "Count"])
@@ -182,19 +146,11 @@ def render_tab_analytics():
     with c3:
         st.markdown('<div class="card" style="padding:24px;"><h3>Top Misinformation Clusters</h3>', unsafe_allow_html=True)
         try:
-            conn = get_db_connection()
-            texts = conn.execute("SELECT text FROM predictions WHERE risk_level IN ('High', 'Critical') LIMIT 200").fetchall()
-            conn.close()
-            keywords = ["covid", "vaccine", "election", "money", "scheme", "modi", "rbi", "bank", "crypto", "police", "news"]
-            counts = {}
-            for row in texts:
-                t = row[0].lower()
-                for k in keywords:
-                    if k in t: counts[k] = counts.get(k, 0) + 1
-            sorted_topics = sorted(counts.items(), key=lambda x: x[1], reverse=True)[:5]
+            sorted_topics = summary["top_topics"]
+            flagged_total = max(summary["flagged_total"], 1)
             if sorted_topics:
                 for topic, count in sorted_topics:
-                    pct = (count / len(texts)) * 100
+                    pct = (count / flagged_total) * 100
                     st.markdown(f"""
                     <div style="margin-bottom:15px;">
                         <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:5px;">
@@ -208,7 +164,8 @@ def render_tab_analytics():
                     """, unsafe_allow_html=True)
             else:
                 st.markdown("<p style='color:var(--text-faint); font-size:13px;'>Run scans to identify misinformation clusters.</p>", unsafe_allow_html=True)
-        except Exception: pass
+        except Exception:
+            pass
         st.markdown('</div>', unsafe_allow_html=True)
 
     with c4:
@@ -244,7 +201,8 @@ def render_tab_analytics():
 
     avg_lat = ops_metrics.get("avg_latency_ms", 0.0)
     p95_lat = ops_metrics.get("p95_latency_ms", 0.0)
-    err_rate = ops_metrics.get("error_rate", 0.0)
+    err_rate_pct = ops_metrics.get("error_rate_pct", 0.0)
+    err_count = ops_metrics.get("error_count", 0)
     fallbacks = ops_metrics.get("fallbacks", {})
     total_fallbacks = sum(fallbacks.values())
 
@@ -270,8 +228,8 @@ def render_tab_analytics():
         st.markdown(f"""
         <div class="card" style="padding:20px; border-top: 3px solid var(--critical);">
             <div style="font-size:12px; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.1em; font-weight:700;">Pipeline Error Rate</div>
-            <div class="mono" style="font-size:24px; font-weight:900; margin:10px 0; color:{'var(--low)' if err_rate < 0.05 else 'var(--critical)'};">{err_rate*100:.1f}%</div>
-            <div style="font-size:11px; color:var(--text-muted);">{ops_metrics.get('error_events', 0)} failures logged</div>
+            <div class="mono" style="font-size:24px; font-weight:900; margin:10px 0; color:{'var(--low)' if err_rate_pct < 5.0 else 'var(--critical)'};">{err_rate_pct:.1f}%</div>
+            <div style="font-size:11px; color:var(--text-muted);">{err_count} failures logged</div>
         </div>
         """, unsafe_allow_html=True)
 

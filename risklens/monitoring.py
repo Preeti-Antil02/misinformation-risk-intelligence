@@ -154,11 +154,22 @@ def init_error_tracking():
 # 2. OPERATIONAL TELEMETRY STORAGE (SQLite)
 # ============================================================================
 
-def init_telemetry_db():
+_telemetry_initialized = False
+
+
+def init_telemetry_db(force: bool = False):
     """Ensures operational telemetry tables exist in feedback.db."""
+    global _telemetry_initialized
+    if _telemetry_initialized and not force and TELEMETRY_DB_PATH.exists():
+        return
     try:
         conn = sqlite3.connect(str(TELEMETRY_DB_PATH), timeout=5)
         cursor = conn.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA synchronous=NORMAL;")
+        except sqlite3.OperationalError:
+            pass
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS operational_telemetry (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -184,6 +195,7 @@ def init_telemetry_db():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_status ON operational_telemetry(status)")
         conn.commit()
         conn.close()
+        _telemetry_initialized = True
     except Exception as e:
         logger.error(f"Failed to initialize telemetry database: {str(e)}")
 

@@ -72,7 +72,7 @@ def get_pipeline_html(theme: str = "dark") -> str:
         .tb{{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;
             gap:8px;background:var(--surface);border:1px solid var(--border);
             border-radius:12px;padding:11px 14px;margin-bottom:12px;
-            box-shadow:{shadow_card};backdrop-filter:blur(14px)}}
+            box-shadow:{shadow_card}}}
         .tl{{font-family:var(--fh);font-size:11px;font-weight:700;
             color:var(--muted);letter-spacing:.05em;text-transform:uppercase;margin-right:4px}}
         .btn{{background:var(--surface-alt);border:1px solid var(--border);
@@ -116,22 +116,19 @@ def get_pipeline_html(theme: str = "dark") -> str:
         /* NODES */
         .node{{cursor:pointer}}
         .node .bg{{rx:9;fill:{node_bg};stroke:{node_stroke};
-                  stroke-width:1.4;transition:all .22s}}
-        .node:hover .bg,.node.hl .bg{{stroke:{node_hover_stroke};fill:{node_hover_bg};
-            filter:{shadow_glow}}}
-        .node.active .bg{{stroke:var(--pri);fill:{node_hover_bg};
-            animation:np 1.5s ease-in-out infinite alternate}}
-        @keyframes np{{from{{stroke-width:1.4}}
+                  stroke-width:1.4;transition:stroke .18s,fill .18s}}
+        .node:hover .bg,.node.hl .bg{{stroke:{node_hover_stroke};fill:{node_hover_bg}}}
+        .node.active .bg{{stroke:var(--pri);fill:{node_hover_bg};stroke-width:2.2}}
+        body.playing .node.active .bg{{animation:np 1.5s ease-in-out infinite alternate}}
+        @keyframes np{{from{{stroke-width:1.8}}
             to{{stroke-width:3.2;filter:{active_glow}}}}}
 
         /* EDGES */
         .edge{{fill:none;stroke:{edge_stroke};stroke-width:1.8;
               stroke-linecap:round}}
-        .edge.lit{{stroke:var(--pri);stroke-width:2.4;
-                  filter:drop-shadow(0 0 4px var(--pri))}}
-        .edge.loop{{stroke:#D97706;stroke-width:2;stroke-dasharray:6 4;
-                   animation:da 15s linear infinite}}
-        .edge.loop.lit{{filter:drop-shadow(0 0 6px #D97706)}}
+        .edge.lit{{stroke:var(--pri);stroke-width:2.4}}
+        .edge.loop{{stroke:#D97706;stroke-width:2;stroke-dasharray:6 4}}
+        body.playing .edge.loop{{animation:da 15s linear infinite}}
         @keyframes da{{to{{stroke-dashoffset:-380}}}}
 
         /* HINT */
@@ -140,7 +137,7 @@ def get_pipeline_html(theme: str = "dark") -> str:
               background:var(--surface-alt);border:1px solid var(--border);
               padding:9px 18px;border-radius:9px;font-size:12px;
               color:var(--muted);pointer-events:none;
-              backdrop-filter:blur(6px);transition:opacity .4s;white-space:nowrap}}
+              transition:opacity .4s;white-space:nowrap}}
         .hint.gone{{opacity:0}}
 
         /* INSPECTOR (below SVG, no overlap) */
@@ -679,6 +676,7 @@ function ins(k){
 
 function setSc(s){
   cur=s; playing=false;
+  document.body.classList.remove("playing");
   if(timer) clearTimeout(timer);
   document.getElementById("pico").textContent="▶";
   document.getElementById("ptxt").textContent=" Step Through";
@@ -698,10 +696,12 @@ function setSc(s){
 function togglePlay(){
   if(playing){
     playing=false; if(timer)clearTimeout(timer);
+    document.body.classList.remove("playing");
     document.getElementById("pico").textContent="▶";
     document.getElementById("ptxt").textContent=" Step Through";
   }else{
     playing=true;
+    document.body.classList.add("playing");
     document.getElementById("pico").textContent="❚❚";
     document.getElementById("ptxt").textContent=" Pause";
     step();

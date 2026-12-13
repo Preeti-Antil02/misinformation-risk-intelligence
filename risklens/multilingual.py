@@ -10,10 +10,10 @@ Hardened Hindi & Regional Language Support for RiskLens.
 import os
 import logging
 import joblib
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 import numpy as np
-import torch
 
 # Try importing langdetect
 try:
@@ -27,7 +27,6 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
-from risklens.explainer import explain_prediction
 from risklens.utils import truncate_text
 
 MODELS_DIR = BASE_DIR / "models"
@@ -39,6 +38,7 @@ LANGUAGE_NAMES = {
     "en": "English", "unknown": "Unknown"
 }
 
+@lru_cache(maxsize=256)
 def detect_language(text: str) -> str:
     """Detects language with high precision and safe fallback to 'en'."""
     if not text or not text.strip(): return "en"
@@ -153,6 +153,7 @@ def predict_multilingual(text: str) -> Dict[str, Any]:
         # Route 1: English (Standard)
         if detected_lang == "en":
             try:
+                from risklens.explainer import explain_prediction
                 exp = explain_prediction(clean_text)
                 return {
                     "text": clean_text, "detected_language": "en", "language_name": "English",
@@ -180,6 +181,7 @@ def predict_multilingual(text: str) -> Dict[str, Any]:
 
         # Route 3: Fallback (MuRIL unavailable)
         logger.warning(f"MuRIL unavailable for {detected_lang}, falling back to English ensemble.")
+        from risklens.explainer import explain_prediction
         exp = explain_prediction(clean_text)
         return {
             "text": clean_text, "detected_language": detected_lang, "language_name": lang_name,

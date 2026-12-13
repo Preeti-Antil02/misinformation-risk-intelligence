@@ -117,9 +117,10 @@ class ClaimCheckerPipeline:
         try:
             resp = safe_network_call(
                 requests.get,
+                max_retries=1,
                 url=url,
                 params=params,
-                timeout=(3.05, 10) # 10s read timeout
+                timeout=(2.0, 4.0)
             )
 
             if resp.status_code == 200:
