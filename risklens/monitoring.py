@@ -544,44 +544,53 @@ def check_model_drift_and_alert(
 
 
 def get_telegram_diagnostic() -> Dict[str, Any]:
-    """Queries Telegram getMe and getWebhookInfo to get complete live diagnostics."""
+    """Queries Telegram getMe and getWebhookInfo concurrently with bounded timeouts."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or TELEGRAM_BOT_TOKEN
     if not token:
         return {"configured": False, "status": "unconfigured", "message": "TELEGRAM_BOT_TOKEN not set"}
-    
-    result = {"configured": True, "token_present": True}
-    # 1. getMe
-    try:
-        r_me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=25)
-        if r_me.status_code == 200 and r_me.json().get("ok"):
-            me = r_me.json().get("result", {})
-            result["bot_info"] = {
-                "id": me.get("id"),
-                "username": me.get("username"),
-                "first_name": me.get("first_name"),
-                "can_join_groups": me.get("can_join_groups")
-            }
-        else:
-            result["bot_info"] = {"error": f"HTTP {r_me.status_code}: {r_me.text}"}
-    except Exception as e:
-        result["bot_info"] = {"error": str(e)}
 
-    # 2. getWebhookInfo
-    try:
-        r_wh = requests.get(f"https://api.telegram.org/bot{token}/getWebhookInfo", timeout=25)
-        if r_wh.status_code == 200 and r_wh.json().get("ok"):
-            wh = r_wh.json().get("result", {})
-            result["webhook_info"] = {
-                "url": wh.get("url"),
-                "has_custom_certificate": wh.get("has_custom_certificate"),
-                "pending_update_count": wh.get("pending_update_count"),
-                "last_error_date": wh.get("last_error_date"),
-                "last_error_message": wh.get("last_error_message")
-            }
-        else:
-            result["webhook_info"] = {"error": f"HTTP {r_wh.status_code}: {r_wh.text}"}
-    except Exception as e:
-        result["webhook_info"] = {"error": str(e)}
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _fetch_me():
+        try:
+            r_me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=4)
+            if r_me.status_code == 200 and r_me.json().get("ok"):
+                me = r_me.json().get("result", {})
+                return {
+                    "id": me.get("id"),
+                    "username": me.get("username"),
+                    "first_name": me.get("first_name"),
+                    "can_join_groups": me.get("can_join_groups"),
+                }
+            return {"error": f"HTTP {r_me.status_code}: {r_me.text}"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def _fetch_wh():
+        try:
+            r_wh = requests.get(f"https://api.telegram.org/bot{token}/getWebhookInfo", timeout=4)
+            if r_wh.status_code == 200 and r_wh.json().get("ok"):
+                wh = r_wh.json().get("result", {})
+                return {
+                    "url": wh.get("url"),
+                    "has_custom_certificate": wh.get("has_custom_certificate"),
+                    "pending_update_count": wh.get("pending_update_count"),
+                    "last_error_date": wh.get("last_error_date"),
+                    "last_error_message": wh.get("last_error_message"),
+                }
+            return {"error": f"HTTP {r_wh.status_code}: {r_wh.text}"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        f_me = executor.submit(_fetch_me)
+        f_wh = executor.submit(_fetch_wh)
+        return {
+            "configured": True,
+            "token_present": True,
+            "bot_info": f_me.result(),
+            "webhook_info": f_wh.result(),
+        }
 
     return result
 
