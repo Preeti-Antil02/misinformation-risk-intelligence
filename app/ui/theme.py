@@ -66,11 +66,7 @@ def _build_theme_css(theme: str) -> str:
             "node_line": "rgba(108, 99, 240, 0.08)",
         }
 
-    css = f"""
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
-    <style>
+    css = f"""<style>
 
     :root {{
         --bg: {tokens['bg']};
@@ -1466,9 +1462,15 @@ def _build_theme_css(theme: str) -> str:
         display: none !important;
         visibility: hidden !important;
     }}
-    </style>
-    """
+    </style>""".strip()
     return css
+
+
+_FONTS_LINK_HTML = (
+    '<link rel="preconnect" href="https://fonts.googleapis.com">'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">'
+)
 
 
 def inject_theme():
@@ -1478,4 +1480,5 @@ def inject_theme():
     if "theme" not in st.session_state:
         st.session_state.theme = "dark"
 
+    st.markdown(_FONTS_LINK_HTML, unsafe_allow_html=True)
     st.markdown(_build_theme_css(st.session_state.theme), unsafe_allow_html=True)
